@@ -46,7 +46,7 @@
       "category": "Installations",
       "type": "ART & CRAFT INSTALLATION",
       "subtitle": "",
-      "description": "A installation exploring a journey from confusion to clarity and enlightenment. More details will be added later.",
+      "description": "An installation exploring a journey from confusion to clarity and enlightenment. More details will be added later.",
       "people": [
         "Ravi Mulchandani"
       ],
