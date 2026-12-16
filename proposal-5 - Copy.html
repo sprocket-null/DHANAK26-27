@@ -564,6 +564,108 @@ document.querySelectorAll("[data-proposal-gallery]").forEach((gallery) => {
   let lightboxToken = 0;
   let touchStartX = 0;
   let touchStartY = 0;
+  const usableProven = new Set();
+  const brokenProven = new Set();
+  let discoveryPending = 0;
+  let discoveryDone = false;
+  let slideZeroResolved = false;
+  function firstSrcsetUrl(srcset) {
+    const first = String(srcset || "").split(",")[0] || "";
+    return first.trim().split(/\s+/)[0] || "";
+  }
+  function slideSource(index) {
+    const image = slides[index] ? slides[index].querySelector(".gallery-photo") : null;
+    if (!image) return "";
+    return image.getAttribute("src") || image.dataset.src || firstSrcsetUrl(image.getAttribute("srcset")) || firstSrcsetUrl(image.dataset.srcset) || "";
+  }
+  function isUsable(index) {
+    return (slides[index].classList.contains("image-loaded") || usableProven.has(index)) && !brokenProven.has(index);
+  }
+  function usableOrder() {
+    const order = [];
+    for (let i = 0; i < slides.length; i++) {
+      if (isUsable(i)) order.push(i);
+    }
+    return order;
+  }
+  function stepUsable(fromIndex, direction) {
+    const usable = usableOrder();
+    if (!usable.length) return fromIndex;
+    const set = new Set(usable);
+    const n = slides.length;
+    for (let k = 1; k <= n; k++) {
+      const idx = (((fromIndex + direction * k) % n) + n) % n;
+      if (set.has(idx)) return idx;
+    }
+    return fromIndex;
+  }
+  function settled() {
+    return discoveryDone && slideZeroResolved;
+  }
+  function refreshStatus() {
+    const order = usableOrder();
+    if (!order.length) {
+      if (settled()) status.textContent = "Photos coming soon";
+      return;
+    }
+    const position = order.indexOf(current);
+    if (position !== -1) status.textContent = `Image ${position + 1} of ${order.length}`;
+  }
+  function applyZeroMode() {
+    isPaused = true;
+    updateAutoplayButton();
+    stopFrame();
+    if (previous) previous.style.display = "none";
+    if (next) next.style.display = "none";
+    if (progress) progress.style.display = "none";
+    if (toggle) toggle.style.display = "none";
+    showSlide(0, true);
+  }
+  function refreshUsable() {
+    if (!settled()) return;
+    if (!usableOrder().length) {
+      applyZeroMode();
+    } else {
+      refreshStatus();
+    }
+  }
+  function markSlideBroken(index) {
+    if (index === 0) slideZeroResolved = true;
+    if (!brokenProven.has(index)) {
+      brokenProven.add(index);
+      usableProven.delete(index);
+      refreshUsable();
+    }
+  }
+  function runDiscovery() {
+    slides.forEach((slide, index) => {
+      if (index === 0) return;
+      if (slide.classList.contains("image-loaded")) return;
+      const source = slideSource(index);
+      if (!source) {
+        markSlideBroken(index);
+        return;
+      }
+      discoveryPending += 1;
+      fetch(source, { method: "HEAD" }).then(
+        (response) => {
+          if (response.ok) {
+            usableProven.add(index);
+          } else {
+            brokenProven.add(index);
+          }
+        },
+        () => {
+          brokenProven.add(index);
+        }
+      ).finally(() => {
+        discoveryPending -= 1;
+        if (discoveryPending === 0) discoveryDone = true;
+        refreshUsable();
+      });
+    });
+    if (discoveryPending === 0) discoveryDone = true;
+  }
   function renderProgress() {
     if (!progress) return;
     const fill = progress.querySelector("span");
@@ -599,7 +701,7 @@ document.querySelectorAll("[data-proposal-gallery]").forEach((gallery) => {
     lastFrame = now;
     elapsed += delta;
     if (elapsed >= AUTOPLAY_MS) {
-      showSlide(current + 1, false);
+      showSlide(stepUsable(current, 1), false);
       return;
     }
     renderProgress();
@@ -675,6 +777,7 @@ document.querySelectorAll("[data-proposal-gallery]").forEach((gallery) => {
   }
   function openLightbox(triggerImage) {
     if (!lightbox || !lightboxClose || !lightboxPrevious || !lightboxNext) return;
+    if (usableOrder().length === 0) return;
     lightboxOpener = triggerImage || (slides[current] ? slides[current].querySelector(".gallery-photo") : null);
     stopAutoplay();
     lightboxOpen = true;
@@ -707,7 +810,7 @@ document.querySelectorAll("[data-proposal-gallery]").forEach((gallery) => {
   function stepLightbox(direction) {
     if (!lightboxOpen) return;
     stopAutoplay();
-    showSlide(current + direction, true);
+    showSlide(stepUsable(current, direction), true);
     announceStatus();
   }
   slides.forEach((slide, slideIndex) => {
@@ -727,6 +830,8 @@ document.querySelectorAll("[data-proposal-gallery]").forEach((gallery) => {
     image.addEventListener("load", () => {
       slide.classList.remove("is-loading");
       slide.classList.add("image-loaded");
+      if (slideIndex === 0) slideZeroResolved = true;
+      refreshUsable();
       if (slide === slides[current]) {
         if (lightboxOpen) renderLightbox();
         preloadNextSlide();
@@ -735,9 +840,11 @@ document.querySelectorAll("[data-proposal-gallery]").forEach((gallery) => {
     image.addEventListener("error", () => {
       slide.classList.remove("is-loading");
       slide.classList.remove("image-loaded");
+      markSlideBroken(slideIndex);
       if (slide === slides[current]) {
         if (lightboxOpen) renderLightbox();
         preloadNextSlide();
+        if (settled() && !isUsable(current)) showSlide(stepUsable(current, 1), true);
       }
     });
     if (slideIndex === 0) {
@@ -756,6 +863,10 @@ document.querySelectorAll("[data-proposal-gallery]").forEach((gallery) => {
       openLightbox(image);
     });
   });
+  (function markSlideZeroReady() {
+    const firstImage = slides[0] ? slides[0].querySelector(".gallery-photo") : null;
+    if (!firstImage || (!firstImage.getAttribute("src") && !firstImage.getAttribute("srcset") && !firstImage.dataset.src && !firstImage.dataset.srcset) || firstImage.complete) slideZeroResolved = true;
+  })();
   function showSlide(index, keepProgress) {
     current = (index + slides.length) % slides.length;
     slides.forEach((slide, slideIndex) => {
@@ -770,6 +881,7 @@ document.querySelectorAll("[data-proposal-gallery]").forEach((gallery) => {
     if (!keepProgress) elapsed = 0;
     renderProgress();
     if (!isPaused) startAutoplay();
+    refreshStatus();
     if (lightboxOpen) renderLightbox();
   }
   function updateAutoplayButton() {
@@ -788,12 +900,12 @@ document.querySelectorAll("[data-proposal-gallery]").forEach((gallery) => {
   }
   previous.addEventListener("click", () => {
     stopAutoplay();
-    showSlide(current - 1, true);
+    showSlide(stepUsable(current, -1), true);
     announceStatus();
   });
   next.addEventListener("click", () => {
     stopAutoplay();
-    showSlide(current + 1, true);
+    showSlide(stepUsable(current, 1), true);
     announceStatus();
   });
   toggle.addEventListener("click", () => {
@@ -868,6 +980,8 @@ document.querySelectorAll("[data-proposal-gallery]").forEach((gallery) => {
   renderProgress();
   showSlide(current, true);
   updateAutoplayButton();
+  runDiscovery();
+  refreshUsable();
 });
 </script>
 
