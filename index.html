@@ -320,6 +320,7 @@ header[tabindex="-1"]:focus{outline:none}
   .search-empty, .search-no-match, .search-hint { padding: 14px; font-size: 14px; line-height: 1.5; }
   .search-results.has-results { padding-right: 6px; }
 }
+.icon.icon-paused { animation-play-state: paused !important; }
 </style>
 </head>
 <body>
@@ -891,6 +892,19 @@ document.addEventListener("keydown", (event) => {
     item.classList.add("reveal");
     observer.observe(item);
   });
+})();
+</script>
+<script>
+(function () {
+  var icons = Array.prototype.slice.call(document.querySelectorAll(".icon"));
+  if (!icons.length || !("IntersectionObserver" in window)) return;
+  var observer = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (entry.isIntersecting) entry.target.classList.remove("icon-paused");
+      else entry.target.classList.add("icon-paused");
+    });
+  }, { rootMargin: "80px 0px 80px 0px" });
+  icons.forEach(function (icon) { observer.observe(icon); });
 })();
 </script>
 <script src="site-search.js"></script>
